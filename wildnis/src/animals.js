@@ -1,7 +1,7 @@
 // Wilde Tiere: Modelle, Verhalten, Vogelschwärme
 import * as THREE from 'three';
-import { B, isSolid } from './blocks.js';
-import { SEA } from './world.js';
+import { skin } from './creature.js';
+import { snowAt, slope } from './terrain.js';
 
 export const SPECIES = {
   rabbit: { name: 'Hase', hp: 4, speed: 5.2, walk: 1.2, temper: 'shy', see: 9, meat: 1, hide: 0, size: 0.35 },
@@ -11,27 +11,28 @@ export const SPECIES = {
   bear: { name: 'Braunbär', hp: 45, speed: 4.5, walk: 0.9, temper: 'territorial', see: 8, dmg: 22, meat: 6, hide: 3, size: 1.0 },
 };
 
-function furTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#ddd'; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 2600; i++) {
-    const x = Math.random() * 128, y = Math.random() * 128, v = 140 + Math.random() * 115 | 0;
-    g.strokeStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 3 - 1.5, y + 3 + Math.random() * 5); g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-let fur;
-const mats = new Map();
-const mat = (color, plain) => {
-  const k = color + (plain ? 'p' : '');
-  if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color, roughness: plain ? 0.5 : 0.95, emissive: plain ? 0 : color, emissiveIntensity: 0.06, map: plain ? null : (fur ||= furTexture()) }));
-  return mats.get(k);
+const skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+// feine Fellstruktur aus Körperkoordinaten
+skinMat.onBeforeCompile = sh => {
+  sh.vertexShader = 'varying vec3 vFur;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vFur = position;');
+  sh.fragmentShader = `varying vec3 vFur;
+    float fh(vec3 p) { return fract(sin(dot(p, vec3(12.9, 78.2, 37.7))) * 43758.5); }
+    float fn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+      return mix(mix(mix(fh(i), fh(i+vec3(1,0,0)), f.x), mix(fh(i+vec3(0,1,0)), fh(i+vec3(1,1,0)), f.x), f.y),
+                 mix(mix(fh(i+vec3(0,0,1)), fh(i+vec3(1,0,1)), f.x), mix(fh(i+vec3(0,1,1)), fh(i+vec3(1,1,1)), f.x), f.y), f.z); }
+    ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float hair = fn(vFur * vec3(90.0, 90.0, 24.0)) * 0.6 + fn(vFur * vec3(180.0, 60.0, 50.0)) * 0.4;
+      float clump = fn(vFur * vec3(22.0, 30.0, 12.0));
+      diffuseColor.rgb *= 0.45 + hair * 0.75 + clump * 0.4;`);
 };
-const SPHERE = new THREE.SphereGeometry(1, 14, 10);
-function part(parent, geo, color, pos, scale, rot, plain) {
-  const m = new THREE.Mesh(geo, mat(color, plain));
+const plainMats = new Map();
+const plain = (color, rough = 0.55) => {
+  if (!plainMats.has(color)) plainMats.set(color, new THREE.MeshStandardMaterial({ color, roughness: rough }));
+  return plainMats.get(color);
+};
+const SPHERE = new THREE.SphereGeometry(1, 12, 10);
+function add(parent, geo, mat, pos, scale, rot) {
+  const m = new THREE.Mesh(geo, mat);
   m.position.set(...pos);
   if (scale) m.scale.set(...scale);
   if (rot) m.rotation.set(...rot);
@@ -39,60 +40,91 @@ function part(parent, geo, color, pos, scale, rot, plain) {
   parent.add(m);
   return m;
 }
-const ball = (p, color, pos, scale, rot, plain) => part(p, SPHERE, color, pos, scale, rot, plain);
-const cone = (p, color, pos, r, h, rot, plain) => part(p, new THREE.ConeGeometry(r, h, 8), color, pos, null, rot, plain);
-const limb = (p, color, pos, r1, r2, len, rot, plain) => part(p, new THREE.CylinderGeometry(r1, r2, len, 8), color, pos, null, rot, plain);
 
-// Alle Tiere schauen nach +z
+// Körperbau je Art. Alle Tiere schauen nach +z
+const CFG = {
+  rabbit: { col: 0x8a6f52, light: 0xd6c9b4, dark: 0x5c4834, y: 0.25, body: [0.14, 0.16, 0.24], leg: [0.17, 0.035, 0.1, 0.13], head: [0, 0.43, 0.22], hs: [0.085, 0.09, 0.105], snout: [0.04, 0.035, 0.07], neck: 0.07, cell: 0.022 },
+  deer: { col: 0x8f5a32, light: 0xcdb592, dark: 0x4a2f1d, y: 1.05, body: [0.23, 0.29, 0.58], leg: [0.98, 0.042, 0.15, 0.4], head: [0, 1.68, 0.82], hs: [0.105, 0.125, 0.17], snout: [0.052, 0.055, 0.17], neck: 0.11, cell: 0.05 },
+  boar: { col: 0x57463a, light: 0x75624f, dark: 0x241a13, y: 0.62, body: [0.29, 0.37, 0.57], leg: [0.48, 0.06, 0.18, 0.34], head: [0, 0.66, 0.66], hs: [0.19, 0.22, 0.25], snout: [0.085, 0.085, 0.23], neck: 0.22, cell: 0.042 },
+  wolf: { col: 0x77746f, light: 0xc9c3b5, dark: 0x3b3936, y: 0.72, body: [0.18, 0.23, 0.52], leg: [0.66, 0.045, 0.13, 0.34], head: [0, 1.02, 0.68], hs: [0.135, 0.13, 0.15], snout: [0.055, 0.052, 0.17], neck: 0.13, cell: 0.036 },
+  bear: { col: 0x775030, light: 0xad855e, dark: 0x2c1b10, y: 0.96, body: [0.46, 0.52, 0.82], leg: [0.78, 0.13, 0.3, 0.46], head: [0, 1.22, 1.02], hs: [0.25, 0.24, 0.26], snout: [0.115, 0.1, 0.2], neck: 0.29, cell: 0.06 },
+};
+const geoCache = {};
+function geometry(type) {
+  if (geoCache[type]) return geoCache[type];
+  const { col, light, dark, y, body, leg, head, hs, snout, neck, cell } = CFG[type];
+  const C = h => new THREE.Color(h), base = C(col), pale = C(light), deep = C(dark);
+  const E = (c, r, color = base) => ({ c, r, color });
+  const K = (a, b, r1, r2, color = base) => ({ a, b, r1, r2, color });
+  const [bx, by, bz] = body, [len, r, hx, hz] = leg;
+  const torso = [
+    E([0, y, 0], [bx, by * 0.92, bz * 0.85]),
+    E([0, y + by * 0.1, bz * 0.45], [bx * 1.05, by * 1.02, bz * 0.52]),
+    E([0, y + by * 0.04, -bz * 0.5], [bx * 0.98, by * 0.95, bz * 0.5]),
+    E([0, y - by * 0.42, 0], [bx * 0.72, by * 0.6, bz * 0.75], pale),
+    E([0, y + by * 0.5, -bz * 0.05], [bx * 0.6, by * 0.5, bz * 0.7], type === 'boar' || type === 'wolf' ? deep : base),
+    K([0, y + by * 0.25, bz * 0.6], [head[0], head[1] - hs[1] * 0.25, head[2] - hs[2] * 0.5], neck * 1.45, neck),
+  ];
+  if (type === 'bear') torso.push(E([0, y + by * 0.62, bz * 0.38], [bx * 0.75, by * 0.55, bz * 0.38]));
+  if (type === 'deer' || type === 'rabbit') torso.push(E([0, y + by * 0.3, -bz * 0.93], [bx * 0.45, by * 0.45, bz * 0.18], C(0xece6da)));
+  if (type === 'wolf') torso.push(K([0, y + 0.08, -bz * 0.8], [0, y - 0.1, -bz - 0.22], 0.07, 0.11), K([0, y - 0.1, -bz - 0.22], [0, y - 0.28, -bz - 0.45], 0.11, 0.035, deep));
+  const face = [
+    E([0, 0, 0], hs),
+    K([0, -hs[1] * 0.25, hs[2] * 0.4], [0, -hs[1] * 0.38, hs[2] * 0.6 + snout[2] * 1.5], snout[0] * 1.35, snout[0] * 0.8, type === 'wolf' || type === 'bear' ? pale : base),
+    E([0, -hs[1] * 0.55, hs[2] * 0.55], [hs[0] * 0.62, hs[1] * 0.4, hs[2] * 0.75], type === 'boar' ? base : pale),
+  ];
+  for (const s of [-1, 1]) {
+    const ex = s * hs[0] * 0.68, ey = hs[1] * 0.75;
+    if (type === 'rabbit') face.push(K([ex * 0.6, ey, -0.02], [ex * 1.3, ey + 0.2, -0.07], 0.028, 0.02));
+    else if (type === 'bear') face.push(E([ex * 1.15, ey * 1.2, -0.04], [0.085, 0.09, 0.045]));
+    else face.push(K([ex, ey, -0.03], [ex * (type === 'deer' ? 2 : 1.35), ey + (type === 'wolf' ? 0.13 : 0.15), -0.06], hs[0] * 0.34, 0.008, type === 'wolf' ? deep : base));
+  }
+  const limbShapes = front => {
+    const knee = [0, -len * 0.5, front ? 0.015 : -len * 0.13], foot = [0, -len + r, front ? 0.02 : -0.01];
+    const low = type === 'deer' || type === 'wolf' ? base : deep;
+    return [
+      K([0, len * 0.06, 0], knee, r * (front ? 2.1 : 2.6), r * 1.15),
+      K(knee, foot, r * 1.12, r * 0.85, low),
+      E([0, -len + r * 0.6, r * 0.6], [r * 1.15, r * 0.62, r * 1.5], type === 'rabbit' ? pale : deep),
+    ];
+  };
+  const blend = r * 1.6;
+  return (geoCache[type] = {
+    torso: skin(torso, cell, type === 'rabbit' ? 0.07 : neck * 0.9),
+    head: skin(face, cell * 0.6, hs[0] * 0.35),
+    front: skin(limbShapes(true), cell * 0.62, blend), back: skin(limbShapes(false), cell * 0.62, blend),
+  });
+}
+
 function model(type) {
+  const { y, body, leg, hs, snout, head: hp } = CFG[type], geo = geometry(type);
   const root = new THREE.Group(), legs = [], head = new THREE.Group();
-  const cfg = {
-    rabbit: { col: 0x8d7358, light: 0xd9cdbb, y: 0.28, body: [0.17, 0.18, 0.26], leg: [0.14, 0.05, 0.09, 0.15], head: [0, 0.44, 0.22], hs: [0.11, 0.11, 0.13], snout: [0.06, 0.05, 0.07] },
-    deer: { col: 0x96603a, light: 0xd8c3a0, y: 1.05, body: [0.3, 0.34, 0.65], leg: [0.85, 0.075, 0.16, 0.45], head: [0, 1.66, 0.78], hs: [0.15, 0.16, 0.22], snout: [0.085, 0.08, 0.17] },
-    boar: { col: 0x7a6250, light: 0x9a806a, y: 0.68, body: [0.36, 0.4, 0.62], leg: [0.4, 0.09, 0.2, 0.36], head: [0, 0.72, 0.68], hs: [0.24, 0.25, 0.28], snout: [0.12, 0.12, 0.2] },
-    wolf: { col: 0x96969a, light: 0xdedad0, y: 0.74, body: [0.24, 0.27, 0.56], leg: [0.58, 0.07, 0.15, 0.37], head: [0, 1.0, 0.66], hs: [0.18, 0.17, 0.2], snout: [0.085, 0.08, 0.18] },
-    bear: { col: 0x85592f, light: 0xb58a5c, y: 1.02, body: [0.56, 0.6, 0.92], leg: [0.65, 0.16, 0.34, 0.52], head: [0, 1.28, 1.02], hs: [0.32, 0.3, 0.32], snout: [0.16, 0.14, 0.2] },
-  }[type];
-  const { col, light, y, body, leg, hs, snout } = cfg;
-  const [bx, by, bz] = body;
-  ball(root, col, [0, y, 0], body);
-  ball(root, col, [0, y + by * 0.12, bz * 0.48], [bx * 1.05, by * 1.02, bz * 0.55]); // Brust
-  ball(root, col, [0, y, -bz * 0.52], [bx * 0.98, by * 0.95, bz * 0.52]); // Hüfte
-  ball(root, light, [0, y - by * 0.3, 0], [bx * 0.85, by * 0.75, bz * 0.82]); // Bauch
-  const [len, r, hx, hz] = leg;
+  add(root, geo.torso, skinMat, [0, 0, 0]);
+  const [len, , hx, hz] = leg;
   for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
     const pivot = new THREE.Group();
     pivot.position.set(sx * hx, len, sz * hz);
-    ball(pivot, col, [0, 0.02, 0], [r * 1.5, r * 2.2, r * 1.8]);
-    limb(pivot, col, [0, -len * 0.5, 0], r, r * 0.65, len * 0.94);
-    ball(pivot, type === 'deer' || type === 'boar' ? 0x241a12 : col, [0, -len + r * 0.5, r * 0.4], [r * 0.9, r * 0.55, r * 1.25]);
+    add(pivot, sz > 0 ? geo.front : geo.back, skinMat, [0, 0, 0]);
     root.add(pivot); legs.push(pivot);
   }
-  head.position.set(...cfg.head);
-  const nb = new THREE.Vector3(0, y + by * 0.35, bz * 0.7), d = new THREE.Vector3(...cfg.head).sub(nb), nl = d.length();
-  const neck = limb(root, col, nb.clone().addScaledVector(d, 0.5).toArray(), hs[0] * 0.72, bx * 0.7, nl + 0.06);
-  neck.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
-  ball(head, col, [0, 0, 0], hs);
-  ball(head, type === 'wolf' || type === 'bear' ? light : col, [0, -hs[1] * 0.25, hs[2] * 0.9], snout);
-  ball(head, type === 'boar' ? 0x9a7468 : 0x17110d, [0, -hs[1] * 0.2, hs[2] * 0.9 + snout[2] * 0.92], [snout[0] * 0.45, snout[1] * 0.4, snout[2] * 0.2], null, true);
+  head.position.set(...hp);
+  add(head, geo.head, skinMat, [0, 0, 0]);
+  add(head, SPHERE, plain(type === 'boar' ? 0x7d5a50 : 0x14100d, 0.35), [0, -hs[1] * 0.34, hs[2] * 0.6 + snout[2] * 1.5 + snout[0] * 0.55], [snout[0] * 0.62, snout[0] * 0.5, snout[0] * 0.35]);
   for (const s of [-1, 1]) {
-    ball(head, 0x120c06, [s * hs[0] * 0.72, hs[1] * 0.25, hs[2] * 0.68], [hs[0] * 0.13, hs[0] * 0.13, hs[0] * 0.13], null, true);
-    const ex = s * hs[0] * 0.65, ey = hs[1] * 0.9;
-    if (type === 'rabbit') ball(head, col, [ex * 0.8, ey + 0.11, -0.02], [0.03, 0.14, 0.05], [-0.25, 0, -s * 0.2]);
-    else if (type === 'bear') ball(head, col, [ex * 1.15, ey, -0.04], [0.1, 0.11, 0.05]);
-    else cone(head, col, [ex, ey + 0.08, -0.04], hs[0] * 0.38, type === 'wolf' ? 0.18 : 0.22, [0, 0, -s * (type === 'deer' ? 0.8 : 0.25)]);
-    if (type === 'boar') cone(head, 0xece4cf, [s * 0.14, -0.14, 0.38], 0.035, 0.17, [0.4, 0, -s * 0.5], true);
+    add(head, SPHERE, plain(0x0d0804, 0.08), [s * hs[0] * 0.86, hs[1] * 0.25, hs[2] * 0.64], [hs[0] * 0.15, hs[0] * 0.14, hs[0] * 0.15]);
+    if (type === 'boar') add(head, new THREE.ConeGeometry(0.025, 0.14, 8), plain(0xe8dfc6, 0.3), [s * 0.1, -0.13, 0.36], null, [0.3, 0, -s * 0.6]);
     if (type === 'deer') {
-      const a = (px, py, pz, l, rx, rz) => limb(head, 0xb49a72, [s * px, py, pz], 0.018, 0.028, l, [rx, 0, -s * rz], true);
-      a(0.14, 0.34, -0.06, 0.42, -0.2, 0.45); a(0.3, 0.62, -0.12, 0.3, -0.3, 0.7); a(0.2, 0.62, 0.0, 0.26, 0.5, 0.05); a(0.38, 0.8, -0.16, 0.2, -0.1, 0.15);
+      const tine = (a, b, r1, r2) => {
+        const va = new THREE.Vector3(s * a[0], a[1], a[2]), d = new THREE.Vector3(s * b[0], b[1], b[2]).sub(va);
+        const m = add(head, new THREE.CylinderGeometry(r2, r1, d.length(), 7), plain(0x9c8058, 0.75), va.clone().addScaledVector(d, 0.5).toArray());
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      };
+      tine([0.05, 0.1, -0.02], [0.2, 0.38, -0.1], 0.028, 0.022); tine([0.2, 0.38, -0.1], [0.34, 0.66, -0.06], 0.022, 0.012);
+      tine([0.08, 0.16, -0.03], [0.1, 0.26, 0.18], 0.018, 0.005); tine([0.2, 0.38, -0.1], [0.18, 0.62, 0.08], 0.016, 0.004); tine([0.3, 0.57, -0.08], [0.48, 0.72, -0.16], 0.014, 0.004);
     }
   }
   root.add(head);
-  if (type === 'wolf') ball(root, col, [0, y + 0.02, -bz - 0.22], [0.1, 0.11, 0.34], [-0.55, 0, 0]);
-  if (type === 'deer' || type === 'rabbit') ball(root, 0xf0ebe0, [0, y + by * 0.35, -bz], type === 'deer' ? [0.11, 0.14, 0.09] : [0.07, 0.07, 0.07]);
-  if (type === 'boar') for (let i = 0; i < 7; i++) cone(root, 0x241b14, [0, y + by * 0.96 - Math.abs(i - 2) * 0.025, 0.42 - i * 0.13], 0.06, 0.18, [-0.4, 0, 0]);
-  if (type === 'bear') ball(root, col, [0, y + 0.34, 0.34], [0.46, 0.4, 0.48]);
-  return { root, legs, head, baseHead: cfg.head };
+  return { root, legs, head, baseHead: hp };
 }
 
 export class Animals {
@@ -110,12 +142,10 @@ export class Animals {
     }
   }
   spawn(type, x, z) {
-    const y = this.world.ground(Math.floor(x), Math.floor(z));
-    if (y <= SEA || this.world.get(Math.floor(x), y + 1, Math.floor(z)) === B.water) return null;
-    const leaf = this.world.get(Math.floor(x), y, Math.floor(z));
-    if (leaf === B.leaves || leaf === B.pine) return null;
+    const y = this.world.height(x, z);
+    if (y < 0.6 || slope(x, z) > 0.8 || this.world.blocked(x, z, 0.8, y)) return null;
     const m = model(type), s = SPECIES[type];
-    const a = { type, s, m, hp: s.hp, pos: new THREE.Vector3(x, y + 1, z), yaw: Math.random() * 7, vy: 0, state: 'idle', t: Math.random() * 3, walk: 0, cool: 0, hurt: 0, dead: 0 };
+    const a = { type, s, m, hp: s.hp, pos: new THREE.Vector3(x, y, z), yaw: Math.random() * 7, vy: 0, state: 'idle', t: Math.random() * 3, walk: 0, cool: 0, hurt: 0, dead: 0 };
     m.root.position.copy(a.pos);
     this.scene.add(m.root); this.list.push(a);
     return a;
@@ -141,23 +171,19 @@ export class Animals {
     a.state = fights ? 'chase' : 'flee'; a.t = 12;
     if (a.type === 'wolf') for (const o of this.list) if (o.type === 'wolf' && o !== a && o.pos.distanceTo(a.pos) < 16 && !o.dead) { o.state = 'chase'; o.t = 12; }
   }
-  // Bewegung mit Stufensteigen; verweigert Wasser, Wände und Abgründe
+  // Bewegung: meidet Wasser, Steilhänge und Hindernisse
   move(a, dx, dz) {
-    const nx = a.pos.x + dx, nz = a.pos.z + dz, w = this.world;
-    const d = Math.hypot(dx, dz) || 1, reach = a.s.size * 0.6;
-    const fx = Math.floor(nx + dx / d * reach), fz = Math.floor(nz + dz / d * reach), y = Math.floor(a.pos.y + 0.01);
-    let floor = null;
-    for (let yy = y + 1; yy >= y - 3; yy--) {
-      if (isSolid(w.get(fx, yy - 1, fz)) && !isSolid(w.get(fx, yy, fz)) && !isSolid(w.get(fx, yy + 1, fz))) { floor = yy; break; }
-    }
-    if (floor === null || w.get(fx, floor, fz) === B.water || w.get(fx, floor, fz) === B.campfire) return false;
+    const nx = a.pos.x + dx, nz = a.pos.z + dz, w = this.world, d = Math.hypot(dx, dz) || 1, reach = a.s.size * 0.7;
+    const fx = nx + dx / d * reach, fz = nz + dz / d * reach, h = w.height(fx, fz);
+    if (h < 0.15 || (h - a.pos.y) / reach > 1.25 || (a.pos.y - h) / reach > 1.8) return false;
+    if (w.blocked(fx, fz, a.s.size * 0.25, a.pos.y)) return false;
     a.pos.x = nx; a.pos.z = nz;
     return true;
   }
   update(dt, ctx) {
     const { player, night, sneaking, time, dead } = ctx;
     if ((this.timer -= dt) < 0) { this.timer = 1.5; this.populate(player, night, ctx.grace); }
-    const fires = [...this.world.lights.values()];
+    const fires = this.world.lights();
     for (const a of [...this.list]) {
       const dist = a.pos.distanceTo(player);
       if (dist > 90) { this.remove(a); continue; }
@@ -169,7 +195,7 @@ export class Animals {
         continue;
       }
       a.t -= dt; a.cool -= dt; a.hurt -= dt;
-      const fire = fires.find(f => Math.hypot(f.x + 0.5 - a.pos.x, f.z + 0.5 - a.pos.z) < (f.id === B.campfire ? 9 : 5));
+      const fire = fires.find(f => Math.hypot(f.x - a.pos.x, f.z - a.pos.z) < (f.type === 'campfire' ? 9 : 5));
       const see = s.see * (sneaking ? 0.45 : 1) * (s.temper === 'hunter' ? 1 + night * 0.5 : 1);
       if (fire && s.temper !== 'shy' && a.type !== 'boar') { a.state = 'avoid'; a.t = 2; a.avoid = fire; }
       else if (!dead && dist < see && a.state !== 'flee' && a.state !== 'chase' && !ctx.grace) {
@@ -185,7 +211,7 @@ export class Animals {
       const toP = Math.atan2(player.x - a.pos.x, player.z - a.pos.z);
       if (a.state === 'wander') speed = s.walk;
       else if (a.state === 'flee') { want = toP + Math.PI + Math.sin(time * 2 + a.walk) * 0.3; speed = s.speed; }
-      else if (a.state === 'avoid') { want = Math.atan2(a.pos.x - a.avoid.x - 0.5, a.pos.z - a.avoid.z - 0.5); speed = s.walk * 2; }
+      else if (a.state === 'avoid') { want = Math.atan2(a.pos.x - a.avoid.x, a.pos.z - a.avoid.z); speed = s.walk * 2; }
       else if (a.state === 'chase') {
         want = toP;
         const reach = s.size + 0.9;
@@ -201,11 +227,11 @@ export class Animals {
         moved = this.move(a, Math.sin(a.yaw) * speed * dt, Math.cos(a.yaw) * speed * dt);
         if (!moved) a.yaw += (a.yaw % 1 > 0.5 ? 1 : -1) * dt * 6;
       }
-      // Schwerkraft
-      const bx = Math.floor(a.pos.x), bz = Math.floor(a.pos.z);
-      const gy = this.world.ground(bx, bz, Math.min(79, Math.floor(a.pos.y) + 1)) + 1;
-      if (a.pos.y > gy + 0.01) { a.vy -= 22 * dt; a.pos.y = Math.max(gy, a.pos.y + a.vy * dt); }
-      else { a.vy = 0; a.pos.y += (gy - a.pos.y) * Math.min(1, dt * 14); }
+      const gy = this.world.height(a.pos.x, a.pos.z);
+      a.pos.y += (gy - a.pos.y) * Math.min(1, dt * 14);
+      // Körper an den Hang anlegen
+      const l = a.s.size * 0.7, fh = this.world.height(a.pos.x + Math.sin(a.yaw) * l, a.pos.z + Math.cos(a.yaw) * l), bh = this.world.height(a.pos.x - Math.sin(a.yaw) * l, a.pos.z - Math.cos(a.yaw) * l);
+      a.pitch = (a.pitch || 0) + (-Math.atan2(fh - bh, l * 2) - (a.pitch || 0)) * Math.min(1, dt * 5);
       // Animation
       a.walk += moved ? speed * dt * (a.type === 'rabbit' ? 5 : 2.6 / (0.5 + s.size)) : 0;
       const swing = moved ? (speed > s.walk * 1.5 ? 0.8 : 0.45) : 0;
@@ -216,12 +242,12 @@ export class Animals {
       m.head.rotation.x += ((graze ? 0.8 : a.lunge ? -0.5 : 0) - m.head.rotation.x) * Math.min(1, dt * 6);
       m.root.position.copy(a.pos);
       if (a.type === 'rabbit' && moved) m.root.position.y += Math.abs(Math.sin(a.walk)) * 0.18;
-      m.root.rotation.y = a.yaw;
+      m.root.rotation.set(a.pitch, a.yaw, 0, 'YXZ');
       m.root.scale.setScalar(a.hurt > 0 ? 1.08 : 1);
     }
     for (const b of this.birds) {
       const ang = time * 0.09 + b.a;
-      b.g.position.set(player.x + Math.cos(ang) * (34 + b.off * 2), 55 + Math.sin(time * 0.4 + b.off) * 3, player.z + Math.sin(ang) * (34 + b.off * 2));
+      b.g.position.set(player.x + Math.cos(ang) * (34 + b.off * 2), player.y + 30 + Math.sin(time * 0.4 + b.off) * 3, player.z + Math.sin(ang) * (34 + b.off * 2));
       b.g.rotation.y = -ang;
       const flap = Math.sin(time * 7 + b.off) * 0.6;
       b.l.rotation.z = flap; b.r.rotation.z = -flap;

@@ -1,6 +1,6 @@
 # Wildgrund
 
-Survival-Spiel in einer Blockwelt: keine Monster, sondern wilde Tiere.
+Survival-Spiel in einer natürlichen 3D-Landschaft: keine Monster, sondern wilde Tiere.
 
 **Spielen:** `index.html` im Browser öffnen (Chrome, Edge, Firefox, Safari). Kein Server, kein Internet nötig.
 
@@ -9,8 +9,8 @@ Survival-Spiel in einer Blockwelt: keine Monster, sondern wilde Tiere.
 |---|---|
 | WASD / Shift / C | Laufen / Sprinten / Schleichen |
 | Leertaste | Springen, Schwimmen |
-| Linksklick (halten) | Abbauen, Angreifen |
-| Rechtsklick | Platzieren, Essen, Trinken |
+| Linksklick (halten) | Sammeln, Fällen, Angreifen |
+| Rechtsklick | Aufstellen, Essen, Trinken |
 | 1–9 / Mausrad | Gegenstand wählen |
 | E | Rucksack & Herstellen |
 | M / H | Ton / Hilfe |
@@ -18,9 +18,10 @@ Survival-Spiel in einer Blockwelt: keine Monster, sondern wilde Tiere.
 Am Handy: links wischen zum Laufen, rechts zum Umsehen, dazu Knöpfe.
 
 ## Tipps
-- Holz schlagen → Bretter → Stöcke → Axt und Speer.
+- Lose Steine und Äste liegen herum; ins Gras schlagen gibt Pflanzenfasern.
+- Steine + Stöcke → Axt (schneller fällen) und Spitzhacke (Kohle- und Eisenfelsen).
 - Feuer wärmt, brät Fleisch, hält Wölfe und Bären fern und setzt den Wiedereinstiegspunkt.
-- Stein und Erz gibt es nur mit der Spitzhacke.
+- Palisaden sichern das Lager, im Fellzelt frierst du nicht.
 - Schleichen, damit Wild nicht so früh flieht.
 
 ## Entwickeln

@@ -1,17 +1,11 @@
-import { B } from './blocks.js';
-// Gegenstände: block = platzierbar, food = [Sättigung, Wasser, Leben]
+// Gegenstände: build = aufstellbar, food = [Sättigung, Wasser, Leben]
 export const ITEMS = {
-  log: { name: 'Stamm', icon: '🪵', block: B.log },
-  planks: { name: 'Bretter', tex: 'planks', block: B.planks },
-  dirt: { name: 'Erde', tex: 'dirt', block: B.dirt },
-  sand: { name: 'Sand', tex: 'sand', block: B.sand },
-  rock: { name: 'Stein', icon: '🪨', block: B.cobble },
-  cobble: { name: 'Mauer', tex: 'cobble', block: B.cobble },
-  leaves: { name: 'Laub', tex: 'leaves', block: B.leaves },
-  pine: { name: 'Nadelzweige', tex: 'pine', block: B.pine },
-  torch: { name: 'Fackel', tex: 'torch', block: B.torch },
-  campfire: { name: 'Lagerfeuer', tex: 'fire', block: B.campfire },
-  bush: { name: 'Beerenstrauch', tex: 'bush', block: B.bush },
+  log: { name: 'Stamm', icon: '🪵' },
+  rock: { name: 'Stein', icon: '🪨' },
+  torch: { name: 'Fackel', icon: '🕯️', build: 'torch' },
+  campfire: { name: 'Lagerfeuer', icon: '🔥', build: 'campfire' },
+  wall: { name: 'Palisade', icon: '🚧', build: 'wall' },
+  tent: { name: 'Fellzelt', icon: '⛺', build: 'tent' },
   stick: { name: 'Stock', icon: '🥢' },
   fiber: { name: 'Pflanzenfaser', icon: '🌾' },
   coal: { name: 'Kohle', icon: '⚫' },
@@ -28,17 +22,17 @@ export const ITEMS = {
   coat: { name: 'Fellmantel', icon: '🧥', unique: true },
 };
 export const RECIPES = [
-  { out: 'planks', n: 4, need: { log: 1 } },
-  { out: 'stick', n: 4, need: { planks: 1 } },
-  { out: 'axe', n: 1, need: { stick: 2, planks: 3 } },
-  { out: 'pickaxe', n: 1, need: { stick: 2, planks: 3 } },
+  { out: 'stick', n: 4, need: { log: 1 } },
+  { out: 'axe', n: 1, need: { stick: 2, rock: 2 } },
+  { out: 'pickaxe', n: 1, need: { stick: 2, rock: 3 } },
   { out: 'spear', n: 1, need: { stick: 3, fiber: 3 } },
-  { out: 'campfire', n: 1, need: { log: 3, stick: 2 } },
+  { out: 'campfire', n: 1, need: { log: 2, rock: 3 } },
   { out: 'torch', n: 4, need: { stick: 1, coal: 1 } },
   { out: 'torch', n: 2, need: { stick: 2, fiber: 4 } },
+  { out: 'wall', n: 1, need: { log: 3 } },
+  { out: 'tent', n: 1, need: { stick: 6, hide: 3, fiber: 4 } },
   { out: 'cooked', n: 1, need: { meat: 1 }, fire: true },
   { out: 'bandage', n: 1, need: { fiber: 6, berry: 2 } },
-  { out: 'cobble', n: 2, need: { rock: 2 } },
   { out: 'coat', n: 1, need: { hide: 4, fiber: 6 } },
   { out: 'ironspear', n: 1, need: { spear: 1, iron: 3, coal: 2 }, fire: true },
 ];

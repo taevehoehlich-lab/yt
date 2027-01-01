@@ -1,155 +1,122 @@
-// Alle Texturen werden hier selbst erzeugt (64x64, prozedural)
+// Alle Texturen werden selbst erzeugt
 import * as THREE from 'three';
-export const S = 64;
-const names = ['grassTop','grassSide','dirt','stone','sand','logTop','bark','leaves','pine','water','snow','snowSide','coalore','ironore','planks','bush','tallgrass','flower','torch','fire','cobble','bedrock'];
-export const LAYER = Object.fromEntries(names.map((n, i) => [n, i]));
 
 let rs = 7;
-const rnd = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
-// kachelbares Rauschen
-function tile(freq, seed) {
-  const g = []; let s = seed * 97 + 13;
-  for (let i = 0; i < freq * freq; i++) { s = (s * 16807) % 2147483647; g.push(s / 2147483647); }
-  const at = (x, y) => g[((y % freq) + freq) % freq * freq + ((x % freq) + freq) % freq];
+export const rnd = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+const R = (a, b) => a + rnd() * (b - a);
+
+// kachelbares Wertrauschen
+function tile(size, freq, seed) {
+  let s = seed * 977 + 13;
+  const g = Array.from({ length: freq * freq }, () => (s = (s * 16807) % 2147483647) / 2147483647);
+  const at = (x, y) => g[(y % freq) * freq + (x % freq)];
   return (px, py) => {
-    const x = px / S * freq, y = py / S * freq, xi = Math.floor(x), yi = Math.floor(y);
+    const x = px / size * freq, y = py / size * freq, xi = Math.floor(x), yi = Math.floor(y);
     let u = x - xi, v = y - yi; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
     return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v) + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
   };
 }
-const n4 = tile(4, 1), n8 = tile(8, 2), n16 = tile(16, 3), n32 = tile(32, 4);
-const grain = (x, y) => n4(x, y) * 0.25 + n8(x, y) * 0.25 + n16(x, y) * 0.25 + n32(x, y) * 0.25;
+function tex(canvas, { repeat = true, srgb = true } = {}) {
+  const t = new THREE.CanvasTexture(canvas);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+function draw(size, fn) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  fn(c.getContext('2d'), size);
+  return c;
+}
+function pixels(size, fn) {
+  return draw(size, g => {
+    const img = g.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) img.data.set([...fn(x, y), 255], (y * size + x) * 4);
+    g.putImageData(img, 0, 0);
+  });
+}
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.max(0, Math.min(1, t)));
-const shade = (c, k) => c.map(v => v * k);
 
-function paint(fn) {
-  const c = document.createElement('canvas'); c.width = c.height = S;
-  const ctx = c.getContext('2d'), img = ctx.createImageData(S, S);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const p = fn(x, y), i = (y * S + x) * 4;
-    img.data[i] = p[0]; img.data[i + 1] = p[1]; img.data[i + 2] = p[2]; img.data[i + 3] = p.length > 3 ? p[3] : 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return c;
+function surface(a, b, c, contrast = 2.4) {
+  const S = 512, n = [4, 16, 64, 256].map((f, i) => tile(S, f, i + a[0])), m = tile(S, 8, a[1] + 5);
+  return pixels(S, (x, y) => {
+    const v = n[0](x, y) * 0.3 + n[1](x, y) * 0.3 + n[2](x, y) * 0.25 + n[3](x, y) * 0.15;
+    const col = mix(mix(a, b, (v - 0.5) * contrast + 0.5), c, (m(x, y) - 0.6) * 3);
+    const k = 1 + (n[3](x + 37, y + 91) - 0.5) * 0.24;
+    return col.map(q => q * k);
+  });
 }
-function strokes(draw) {
-  const c = document.createElement('canvas'); c.width = c.height = S;
-  draw(c.getContext('2d'));
-  return c;
-}
-const speck = (base, alt, amt = 1.1) => (x, y) => shade(mix(base, alt, (grain(x, y) - 0.4) * 2.5), 1 + (rnd() - 0.5) * 0.18 * amt);
-const dirt = speck([112, 80, 52], [74, 52, 35]);
-const stone = (x, y) => {
-  const crack = Math.abs(n8(x + n16(x, y) * 12, y) - 0.5) < 0.025 ? 0.72 : 1;
-  return shade(speck([128, 128, 124], [96, 98, 96], 0.8)(x, y), crack);
-};
-const grassTop = speck([96, 134, 52], [58, 98, 36], 1.8);
-const ore = col => (x, y) => (n8(x + 5, y + 9) > 0.66 ? shade(col, 0.8 + rnd() * 0.4) : stone(x, y));
-const cobble = (x, y) => {
-  let d1 = 99, d2 = 99, id = 0;
-  for (let i = 0; i < 12; i++) {
-    const cx = (i % 4) * 16 + 8 + ((i * 37) % 11) - 5, cy = Math.floor(i / 4) * 21 + 10 + ((i * 53) % 9) - 4;
-    const dx = Math.min(Math.abs(x - cx), S - Math.abs(x - cx)), dy = Math.min(Math.abs(y - cy), S - Math.abs(y - cy));
-    const d = Math.hypot(dx, dy);
-    if (d < d1) { d2 = d1; d1 = d; id = i; } else if (d < d2) d2 = d;
+// feine Halme / Kiesel über die Grundfläche streuen
+function scatter(canvas, count, colors, w, len, round) {
+  const g = canvas.getContext('2d'), S = canvas.width;
+  for (let i = 0; i < count; i++) {
+    const x = rnd() * S, y = rnd() * S, a = rnd() * 7, l = R(len * 0.4, len);
+    g.fillStyle = g.strokeStyle = colors[(rnd() * colors.length) | 0]; g.lineWidth = w;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      if (x + ox < -30 || x + ox > S + 30 || y + oy < -30 || y + oy > S + 30) continue;
+      g.beginPath();
+      if (round) { g.ellipse(x + ox, y + oy, l, l * 0.7, a, 0, 7); g.fill(); }
+      else { g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.cos(a) * l, y + oy + Math.sin(a) * l); g.stroke(); }
+    }
   }
-  return shade(speck([132, 128, 120], [100, 96, 90])(x, y), d2 - d1 < 2.5 ? 0.5 : 0.85 + ((id * 7) % 5) * 0.07 - d1 * 0.008);
-};
-function foliage(colors, needle) {
-  return strokes(g => {
-    for (let i = 0; i < (needle ? 520 : 300); i++) {
-      const x = rnd() * S, y = rnd() * S;
-      g.fillStyle = g.strokeStyle = colors[(rnd() * colors.length) | 0];
-      for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
-        g.save(); g.translate(x + ox, y + oy); g.rotate(i * 2.4);
-        g.beginPath();
-        if (needle) { g.lineWidth = 1.5; g.moveTo(0, 0); g.lineTo(9, 0); g.stroke(); }
-        else { g.ellipse(0, 0, 5.5, 2.8, 0, 0, 7); g.fill(); }
-        g.restore();
+  return canvas;
+}
+function leafCard(colors, needles) {
+  return draw(256, g => {
+    if (needles) {
+      g.strokeStyle = '#4a3a26'; g.lineWidth = 5; g.beginPath(); g.moveTo(8, 128); g.lineTo(240, 128); g.stroke();
+      for (let i = 0; i < 900; i++) {
+        const x = R(10, 246), side = i % 2 ? 1 : -1, len = (1 - x / 300) * R(34, 78);
+        g.strokeStyle = colors[(rnd() * colors.length) | 0]; g.lineWidth = R(2, 3.4);
+        g.beginPath(); g.moveTo(x, 128); g.lineTo(x + len * 0.55, 128 + side * len * R(0.3, 1)); g.stroke();
       }
+      return;
+    }
+    for (let i = 0; i < 330; i++) {
+      const a = rnd() * 7, r = Math.sqrt(rnd()) * 112, x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r;
+      g.save(); g.translate(x, y); g.rotate(rnd() * 7);
+      g.fillStyle = colors[(rnd() * colors.length) | 0];
+      g.beginPath(); g.moveTo(-13, 0); g.quadraticCurveTo(0, -9, 13, 0); g.quadraticCurveTo(0, 9, -13, 0); g.fill();
+      g.strokeStyle = '#0003'; g.lineWidth = 1; g.beginPath(); g.moveTo(-12, 0); g.lineTo(12, 0); g.stroke();
+      g.restore();
     }
   });
 }
-function plant(count, colors, h, extra) {
-  return strokes(g => {
-    for (let i = 0; i < count; i++) {
-      const x = 8 + rnd() * 48, top = S - h * (0.5 + rnd() * 0.5);
-      g.strokeStyle = colors[(rnd() * colors.length) | 0]; g.lineWidth = 2.2;
-      g.beginPath(); g.moveTo(32 + (x - 32) * 0.5, S); g.quadraticCurveTo(x, (S + top) / 2, x + (rnd() - 0.5) * 18, top); g.stroke();
+function bark(base, dark, birch) {
+  const n = tile(256, 32, 3), m = tile(256, 8, 9), f = tile(256, 128, 4);
+  return pixels(256, (x, y) => {
+    if (birch) {
+      const band = tile.band ||= tile(256, 64, 21);
+      const mark = band(x * 0.25, y * 2) > 0.74 || m(x, y) > 0.8;
+      return mix(mark ? dark : base, [120, 116, 108], (f(x, y) - 0.5) * 0.8);
     }
-    extra?.(g);
+    const ridge = Math.min(1, Math.abs(n(x + m(x, y) * 30, y * 0.18) - 0.5) * 4.5);
+    return mix(dark, base, ridge + (f(x, y) - 0.5) * 0.6);
   });
 }
-const dot = (g, x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+function waterNormals() {
+  const S = 256, a = tile(S, 8, 31), b = tile(S, 16, 32), c = tile(S, 32, 33);
+  const h = (x, y) => a((x + S) % S, (y + S) % S) * 1.0 + b((x + S) % S, (y + S) % S) * 0.5 + c((x + S) % S, (y + S) % S) * 0.25;
+  return pixels(S, (x, y) => {
+    const dx = (h(x + 1, y) - h(x - 1, y)) * 9, dy = (h(x, y + 1) - h(x, y - 1)) * 9, l = Math.hypot(dx, dy, 1);
+    return [128 - dx / l * 127, 128 - dy / l * 127, 128 + 127 / l];
+  });
+}
 
 export function makeTextures() {
-  const canvases = {
-    grassTop: paint(grassTop),
-    grassSide: paint((x, y) => (y < 10 + n16(x, 3) * 12 ? grassTop(x, y) : dirt(x, y))),
-    dirt: paint(dirt),
-    stone: paint(stone),
-    sand: paint(speck([212, 192, 142], [188, 164, 118])),
-    logTop: paint((x, y) => {
-      const r = Math.hypot(x - 32, y - 32) + n8(x, y) * 4;
-      return r > 30 ? [88, 62, 40] : shade([176, 138, 88], 0.8 + 0.25 * Math.abs(Math.sin(r * 0.8)) + (rnd() - 0.5) * 0.1);
-    }),
-    bark: paint((x, y) => shade(speck([98, 74, 50], [62, 46, 32])(x, y), 0.65 + Math.min(1, Math.abs(n16(x, y * 0.25) - 0.5) * 4) * 0.5)),
-    leaves: foliage(['#3f6d24', '#55872e', '#6b9a38', '#2f551c'], false),
-    pine: foliage(['#1f4a2c', '#2d5e38', '#3a7044', '#173a23'], true),
-    water: paint(speck([44, 104, 140], [34, 84, 122], 0.3)),
-    snow: paint(speck([240, 244, 250], [214, 224, 238], 0.3)),
-    snowSide: paint((x, y) => (y < 12 + n16(x, 7) * 12 ? [232, 238, 246] : dirt(x, y))),
-    coalore: paint(ore([34, 34, 36])),
-    ironore: paint(ore([196, 140, 98])),
-    planks: paint((x, y) => {
-      const row = (y / 16) | 0, seam = y % 16 < 2 || (x + row * 23) % 64 < 2;
-      return shade(speck([172, 128, 78], [146, 104, 62])(x, y * 3 % 64), seam ? 0.6 : 0.9 + (row % 2) * 0.12);
-    }),
-    bush: strokes(g => {
-      g.drawImage(foliage(['#35621f', '#47792a', '#5a8c33'], false), 0, 0);
-      g.globalCompositeOperation = 'destination-in'; g.beginPath(); g.ellipse(32, 44, 28, 21, 0, 0, 7); g.fill();
-      g.globalCompositeOperation = 'source-over';
-      for (let i = 0; i < 14; i++) { const x = 12 + rnd() * 40, y = 30 + rnd() * 28; dot(g, x, y, 3.6, '#a3122b'); dot(g, x - 1, y - 1, 1.2, '#ff8a96'); }
-    }),
-    tallgrass: plant(34, ['#5c8a30', '#78a83e', '#48742a', '#93b552'], 46),
-    flower: plant(12, ['#527f2c', '#6c9a38'], 40, g => {
-      for (const [x, y, c] of [[20, 24, '#f2f2ea'], [40, 18, '#e8c32c'], [46, 34, '#9a6ad0']]) {
-        for (let a = 0; a < 6; a++) dot(g, x + Math.cos(a) * 4, y + Math.sin(a) * 4, 3, c);
-        dot(g, x, y, 2.6, '#d08a1c');
-      }
-    }),
-    torch: strokes(g => {
-      g.fillStyle = '#6a4a2a'; g.fillRect(29, 28, 6, 36);
-      for (const [r, c, y] of [[8, '#e8641c', 24], [6, '#ffab2e', 22], [3, '#fff2a8', 22]]) dot(g, 32, y, r, c);
-    }),
-    fire: strokes(g => {
-      const flame = (x, w, h, c) => { g.fillStyle = c; g.beginPath(); g.moveTo(x - w, 54); g.quadraticCurveTo(x - w, 54 - h / 2, x, 54 - h); g.quadraticCurveTo(x + w, 54 - h / 2, x + w, 54); g.fill(); };
-      flame(22, 10, 32, '#d94a10'); flame(42, 11, 36, '#d94a10'); flame(32, 13, 50, '#f07818'); flame(32, 8, 34, '#ffb830'); flame(32, 4, 18, '#fff0a0');
-      g.lineWidth = 7; g.strokeStyle = '#4a321e'; g.beginPath(); g.moveTo(8, 52); g.lineTo(56, 62); g.moveTo(56, 52); g.lineTo(8, 62); g.stroke();
-      for (let i = 0; i < 6; i++) dot(g, 7 + i * 10, 60, 4, '#77736c');
-    }),
-    cobble: paint(cobble),
-    bedrock: paint(speck([70, 70, 72], [24, 24, 26], 2)),
+  const grass = scatter(surface([82, 104, 40], [54, 74, 28], [118, 112, 54]), 9000, ['#4f6e24', '#6d8c34', '#88a046', '#3a541c', '#9a9450'], 1.4, 12);
+  const dirt = scatter(scatter(surface([104, 82, 56], [68, 52, 36], [96, 88, 62]), 1500, ['#8a6a3c', '#5a4026', '#a58850', '#6e5a34'], 2.2, 13), 260, ['#8d857a', '#6f675c'], 1, 4, true);
+  const rock = surface([126, 122, 114], [78, 76, 72], [112, 110, 86], 3.4);
+  scatter(rock, 110, ['#0004', '#fff2'], 1.2, 46);
+  const sand = scatter(surface([196, 176, 132], [170, 150, 108], [206, 192, 154], 1.6), 500, ['#8d7e62', '#d8ccae', '#6f6450'], 1, 2.4, true);
+  const snow = surface([236, 240, 246], [212, 222, 238], [246, 248, 252], 1.4);
+  return {
+    grass: tex(grass), dirt: tex(dirt), rock: tex(rock), sand: tex(sand), snow: tex(snow),
+    water: tex(waterNormals(), { srgb: false }),
+    bark: tex(bark([112, 90, 68], [48, 36, 26])),
+    birch: tex(bark([222, 218, 206], [52, 48, 44], true)),
+    oak: tex(leafCard(['#4d7a26', '#648f30', '#7ba23c', '#39601d', '#8aa842']), { repeat: false }),
+    birchLeaf: tex(leafCard(['#86a534', '#9db84a', '#6d8e2a', '#b0bf52']), { repeat: false }),
+    spruce: tex(leafCard(['#25492c', '#31603a', '#3f7046', '#1a3822'], true), { repeat: false }),
   };
-  const data = new Uint8Array(S * S * 4 * names.length);
-  names.forEach((n, i) => {
-    const d = canvases[n].getContext('2d').getImageData(0, 0, S, S).data;
-    // Zeilen spiegeln, damit v=0 unten liegt
-    for (let y = 0; y < S; y++) data.set(d.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), i * S * S * 4 + y * S * 4);
-  });
-  // Farbe transparenter Pixel auffüllen, sonst dunkle Ränder in den Mipmaps
-  for (let l = 0; l < names.length; l++) {
-    const o = l * S * S * 4; let r = 0, g = 0, b = 0, n = 0;
-    for (let i = o; i < o + S * S * 4; i += 4) if (data[i + 3] > 128) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
-    for (let i = o; i < o + S * S * 4; i += 4) if (data[i + 3] < 8) { data[i] = r / n; data[i + 1] = g / n; data[i + 2] = b / n; }
-  }
-  const tex = new THREE.DataArrayTexture(data, S, S, names.length);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return { tex, canvases };
 }
